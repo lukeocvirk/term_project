@@ -34,7 +34,7 @@ from pydantic.fields import ComputedFieldInfo, FieldInfo
 from pydantic.type_adapter import TypeAdapter
 from pydantic.warnings import PydanticDeprecationWarning
 
-from .conftest import CallCounter
+from .conftest import CallCounter, expected_validation_outcome, validation_outcome
 
 
 @pytest.fixture(scope='session', name='BaseConfigModelWithStrictConfig')
@@ -834,6 +834,62 @@ def test_populate_by_name_still_effective() -> None:
 
     assert Model.model_validate({'A': 1}).a == 1
     assert Model.model_validate({'a': 1}).a == 1
+
+
+@pytest.mark.parametrize(
+    'config,runtime,alias_allowed,name_allowed',
+    [
+        pytest.param({'populate_by_name': True}, {}, True, True, id='base'),
+        pytest.param({'populate_by_name': False}, {}, True, False, id='populate_by_name-false'),
+        pytest.param({}, {}, True, False, id='populate_by_name-unset'),
+        pytest.param(
+            {'populate_by_name': True, 'validate_by_alias': True}, {}, True, True, id='validate_by_alias-true'
+        ),
+        # `populate_by_name` forces `validate_by_alias=True`, overriding the explicit `False`:
+        pytest.param(
+            {'populate_by_name': True, 'validate_by_alias': False}, {}, True, True, id='validate_by_alias-false'
+        ),
+        pytest.param({'populate_by_name': True, 'validate_by_name': True}, {}, True, True, id='validate_by_name-true'),
+        # An explicit `validate_by_name` takes precedence, so `populate_by_name` is ignored:
+        pytest.param(
+            {'populate_by_name': True, 'validate_by_name': False}, {}, True, False, id='validate_by_name-false'
+        ),
+        pytest.param({'populate_by_name': True}, {'by_name': False}, True, False, id='runtime-by_name-false'),
+        pytest.param(
+            {'populate_by_name': True},
+            {'by_alias': False, 'by_name': True},
+            False,
+            True,
+            id='runtime-by_alias-false',
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    'data',
+    [
+        pytest.param({'A': 1}, id='alias-only'),
+        pytest.param({'a': 2}, id='name-only'),
+        pytest.param({'A': 1, 'a': 2}, id='both'),
+        pytest.param({}, id='neither'),
+    ],
+)
+def test_populate_by_name_base_choice(
+    config: dict[str, bool],
+    runtime: dict[str, bool],
+    alias_allowed: bool,
+    name_allowed: bool,
+    data: dict[str, int],
+) -> None:
+    """`populate_by_name` accepts and rejects keys as expected when combined with the newer alias settings."""
+
+    class Model(BaseModel):
+        model_config = ConfigDict(**config)
+
+        a: int = Field(alias='A')
+
+    assert validation_outcome(lambda: Model.model_validate(data, **runtime)) == expected_validation_outcome(
+        alias_allowed, name_allowed, data
+    )
 
 
 def test_user_error_on_alias_settings() -> None:

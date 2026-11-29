@@ -7,13 +7,15 @@ import pytest
 from pydantic_core import ValidationError
 from typing_extensions import TypedDict
 
-from pydantic import BaseModel, Field, TypeAdapter, ValidationInfo, create_model, field_validator
+from pydantic import BaseModel, Field, TypeAdapter, ValidationInfo, create_model, field_validator, with_config
 from pydantic._internal import _mock_val_ser
 from pydantic._internal._typing_extra import annotated_type
 from pydantic.config import ConfigDict
 from pydantic.dataclasses import dataclass as pydantic_dataclass
 from pydantic.errors import PydanticUndefinedAnnotation, PydanticUserError
 from pydantic.type_adapter import _type_has_config
+
+from .conftest import expected_validation_outcome, validation_outcome
 
 ItemType = TypeVar('ItemType')
 
@@ -715,6 +717,93 @@ def test_validate_strings_with_incorrect_configuration():
 
     with pytest.raises(PydanticUserError, check=lambda e: e.code == 'validate-by-alias-and-name-false'):
         ta.validate_strings(1, by_alias=False, by_name=False)
+
+
+def _aliased_type(kind: str, config: ConfigDict) -> type[Any]:
+    """Build a model, Pydantic dataclass or TypedDict with field `a` aliased to `A`."""
+    if kind == 'model':
+
+        class Model(BaseModel):
+            model_config = config
+
+            a: int = Field(alias='A')
+
+        return Model
+    elif kind == 'dataclass':
+
+        @pydantic_dataclass(config=config)
+        class DC:
+            a: int = Field(alias='A')
+
+        return DC
+    else:
+
+        @with_config(config)
+        class TD(TypedDict):
+            a: Annotated[int, Field(alias='A')]
+
+        return TD
+
+
+def _type_adapter_validate(ta: TypeAdapter[Any], method: str, data: dict[str, int], **runtime: bool) -> Any:
+    """Validate `data` with the given `TypeAdapter` method, encoding the input as that method expects."""
+    if method == 'python':
+        return ta.validate_python(data, **runtime)
+    elif method == 'json':
+        return ta.validate_json(json.dumps(data), **runtime)
+    else:
+        return ta.validate_strings({k: str(v) for k, v in data.items()}, **runtime)
+
+
+@pytest.mark.parametrize(
+    'kind,method,config,runtime,expected',
+    [
+        pytest.param('model', 'python', {}, {}, (True, False), id='base'),
+        pytest.param('dataclass', 'python', {}, {}, (True, False), id='type-dataclass'),
+        pytest.param('typed_dict', 'python', {}, {}, (True, False), id='type-typed_dict'),
+        pytest.param('model', 'json', {}, {}, (True, False), id='method-json'),
+        pytest.param('model', 'strings', {}, {}, (True, False), id='method-strings'),
+        pytest.param('model', 'python', {'validate_by_name': True}, {}, (True, True), id='config-validate_by_name'),
+        pytest.param(
+            'model', 'python', {'validate_by_alias': False}, {}, (False, True), id='config-validate_by_alias-false'
+        ),
+        pytest.param('model', 'python', {}, {'by_name': True}, (True, True), id='runtime-by_name'),
+        pytest.param(
+            'model', 'python', {}, {'by_alias': False, 'by_name': True}, (False, True), id='runtime-by_alias-false'
+        ),
+        # `by_alias=False` is rejected when `by_name` is omitted:
+        pytest.param('model', 'python', {}, {'by_alias': False}, None, id='runtime-by_alias-false-by_name-omitted'),
+        pytest.param('model', 'python', {}, {'by_alias': False, 'by_name': False}, None, id='runtime-both-false'),
+    ],
+)
+@pytest.mark.parametrize(
+    'data',
+    [
+        pytest.param({'A': 1}, id='alias-only'),
+        pytest.param({'a': 2}, id='name-only'),
+        pytest.param({'A': 1, 'a': 2}, id='both'),
+        pytest.param({}, id='neither'),
+    ],
+)
+def test_type_adapter_by_alias_by_name_base_choice(
+    kind: str,
+    method: str,
+    config: ConfigDict,
+    runtime: dict[str, bool],
+    expected: tuple[bool, bool] | None,
+    data: dict[str, int],
+) -> None:
+    """`TypeAdapter` validation methods accept and reject alias and name keys as configured."""
+    ta = TypeAdapter(_aliased_type(kind, config))
+
+    if expected is None:
+        with pytest.raises(PydanticUserError, check=lambda e: e.code == 'validate-by-alias-and-name-false'):
+            _type_adapter_validate(ta, method, data, **runtime)
+    else:
+        alias_allowed, name_allowed = expected
+        assert validation_outcome(
+            lambda: _type_adapter_validate(ta, method, data, **runtime)
+        ) == expected_validation_outcome(alias_allowed, name_allowed, data)
 
 
 @pytest.mark.parametrize(

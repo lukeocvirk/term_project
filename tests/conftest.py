@@ -21,7 +21,7 @@ from _pytest.assertion.rewrite import AssertionRewritingHook
 from _pytest.nodes import Item
 from typing_extensions import TypedDict
 
-from pydantic import BaseModel, TypeAdapter
+from pydantic import BaseModel, TypeAdapter, ValidationError
 from pydantic._internal._generate_schema import GenerateSchema
 from pydantic.json_schema import GenerateJsonSchema
 
@@ -151,6 +151,26 @@ class CallCounter:
 
     def reset(self) -> None:
         self.count = 0
+
+
+def expected_validation_outcome(
+    alias_allowed: bool, name_allowed: bool, data: dict[str, int], alias: str = 'A', name: str = 'a'
+) -> Any:
+    """Return the field value, or the `(type, loc)` error list, expected for `data`."""
+    if alias in data and alias_allowed:
+        return data[alias]
+    if name in data and name_allowed:
+        return data[name]
+    return [('missing', (alias if alias_allowed else name,))]
+
+
+def validation_outcome(validate: Callable[[], Any], field: str = 'a') -> Any:
+    """Return the validated field value (attribute or dict key), or the `(type, loc)` error list."""
+    try:
+        result = validate()
+    except ValidationError as exc:
+        return [(e['type'], e['loc']) for e in exc.errors()]
+    return result[field] if isinstance(result, dict) else getattr(result, field)
 
 
 @pytest.fixture
