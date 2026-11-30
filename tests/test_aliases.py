@@ -839,28 +839,52 @@ def test_validation_alias_settings(
     By default, `by_alias` is True and `by_name` is False.
     """
 
-    if (config_by_alias is False and config_by_name is not True) or (
-        runtime_by_alias is False and runtime_by_name is not True
-    ):
-        pytest.skip("Can't have both validate_by_alias and validate_by_name as effectively False")
-
     config_dict = {
         **({'validate_by_alias': config_by_alias} if config_by_alias is not None else {}),
         **({'validate_by_name': config_by_name} if config_by_name is not None else {}),
     }
 
-    class Model(BaseModel):
-        model_config = ConfigDict(**config_dict)
+    # The (invalid) case where config disables both alias and name
+    if config_by_alias is False and config_by_name is False:
+        with pytest.raises(PydanticUserError):
+            class Model(BaseModel):
+                model_config = ConfigDict(**config_dict)
+                my_field: int = Field(validation_alias='my_alias')
 
-        my_field: int = Field(validation_alias='my_alias')
+    else:
+        class Model(BaseModel):
+            model_config = ConfigDict(**config_dict)
+            my_field: int = Field(validation_alias='my_alias')
 
-    alias_allowed = next(x for x in (runtime_by_alias, config_by_alias, True) if x is not None)
-    name_allowed = next(x for x in (runtime_by_name, config_by_name, False) if x is not None)
+        # Pydantic enables validate_by_name automatically when config disables alias and name isnt set at config or call
+        config_name_effective = config_by_name if config_by_name is not None else (config_by_alias is False)
 
-    if alias_allowed:
-        assert Model.model_validate({'my_alias': 1}, by_alias=runtime_by_alias, by_name=runtime_by_name).my_field == 1
-    if name_allowed:
-        assert Model.model_validate({'my_field': 1}, by_alias=runtime_by_alias, by_name=runtime_by_name).my_field == 1
+        alias_allowed = next(x for x in (runtime_by_alias, config_by_alias, True) if x is not None)
+        name_allowed = runtime_by_name if runtime_by_name is not None else config_name_effective
+
+        # The (invalid) case where Call sets `by_alias=False` without `by_name=True`
+        if runtime_by_alias is False and runtime_by_name is not True:
+            with pytest.raises(PydanticUserError):
+                Model.model_validate({'my_field': 1}, by_alias=runtime_by_alias, by_name=runtime_by_name).my_field
+        
+        else:
+            # valid cases
+            if alias_allowed: 
+                assert Model.model_validate({'my_alias': 1}, by_alias=runtime_by_alias, by_name=runtime_by_name).my_field == 1
+            elif name_allowed:
+                with pytest.raises(ValidationError): 
+                    Model.model_validate({'my_alias': 1}, by_alias=runtime_by_alias, by_name=runtime_by_name).my_field
+                    
+            if name_allowed: 
+                assert Model.model_validate({'my_field': 1}, by_alias=runtime_by_alias, by_name=runtime_by_name).my_field == 1
+            elif alias_allowed:
+                with pytest.raises(ValidationError):
+                    Model.model_validate({'my_field': 1}, by_alias=runtime_by_alias, by_name=runtime_by_name).my_field
+
+            # The (invalid) case where config disables alias and call disables name. It used to pass its test without being asserted.
+            if not alias_allowed and not name_allowed:
+                with pytest.raises(ValueError, match='cannot both be set to `False`'):
+                    Model.model_validate({'my_alias': 1}, by_alias=runtime_by_alias, by_name=runtime_by_name).my_field
 
 
 def test_user_error_on_validation_methods() -> None:
