@@ -172,8 +172,16 @@ def test_pop_by_field_name_alias_and_name(py_and_json, extra, alias_first):
         }
         with pytest.raises(ValidationError, check=lambda e: e.errors(include_url=False) == [error]):
             adapter.validate_test(data)
+    elif extra == 'ignore':
+        m = adapter.validate_test(data)
+        assert m.last_updated_by == 'foo'
+        assert m.model_dump() == {'last_updated_by': 'foo'}
     else:
-        assert adapter.validate_test(data).last_updated_by == 'foo'
+        m = adapter.validate_test(data)
+        assert m.last_updated_by == 'foo'
+        assert m.model_extra == {'last_updated_by': 'bar'}
+        # The extra has the same name as the field, and overrides it when dumping:
+        assert m.model_dump() == {'last_updated_by': 'bar'}
 
 
 @pytest.mark.parametrize('alias_first', [True, False], ids=['alias_first', 'name_first'])
@@ -197,21 +205,15 @@ def test_pop_by_field_name_alias_and_name_init(extra, alias_first):
         }
         with pytest.raises(ValidationError, check=lambda e: e.errors(include_url=False) == [error]):
             Model(**data)
+    elif extra == 'ignore':
+        m = Model(**data)
+        assert m.last_updated_by == 'foo'
+        assert m.model_dump() == {'last_updated_by': 'foo'}
     else:
-        assert Model(**data).last_updated_by == 'foo'
-
-
-def test_pop_by_field_name_allow_extra_in_dump():
-    class Model(BaseModel):
-        model_config = ConfigDict(extra='allow', validate_by_name=True)
-        last_updated_by: str | None = Field(None, alias='lastUpdatedBy')
-
-    m = Model(lastUpdatedBy='foo', last_updated_by='bar')
-
-    assert m.last_updated_by == 'foo'
-    assert m.model_extra == {'last_updated_by': 'bar'}
-    # The extra has the same name as the field, and overrides it when dumping:
-    assert m.model_dump() == {'last_updated_by': 'bar'}
+        m = Model(**data)
+        assert m.last_updated_by == 'foo'
+        assert m.model_extra == {'last_updated_by': 'bar'}
+        assert m.model_dump() == {'last_updated_by': 'bar'}
 
 
 def test_alias_override_behavior():
