@@ -149,6 +149,71 @@ def test_pop_by_field_name(py_and_json):
     ]
 
 
+@pytest.mark.parametrize('alias_first', [True, False], ids=['alias_first', 'name_first'])
+@pytest.mark.parametrize('extra', ['forbid', 'ignore', 'allow'])
+def test_pop_by_field_name_alias_and_name(py_and_json, extra, alias_first):
+    class Model(BaseModel):
+        model_config = ConfigDict(extra=extra, validate_by_name=True)
+        last_updated_by: str | None = Field(None, alias='lastUpdatedBy')
+
+    data = {'lastUpdatedBy': 'foo', 'last_updated_by': 'bar'}
+    if not alias_first:
+        data = dict(reversed(data.items()))
+
+    adapter = py_and_json(Model)
+
+    # The alias always wins, whatever the key order, so `last_updated_by` is left over as an extra key:
+    if extra == 'forbid':
+        error = {
+            'type': 'extra_forbidden',
+            'loc': ('last_updated_by',),
+            'msg': 'Extra inputs are not permitted',
+            'input': 'bar',
+        }
+        with pytest.raises(ValidationError, check=lambda e: e.errors(include_url=False) == [error]):
+            adapter.validate_test(data)
+    else:
+        assert adapter.validate_test(data).last_updated_by == 'foo'
+
+
+@pytest.mark.parametrize('alias_first', [True, False], ids=['alias_first', 'name_first'])
+@pytest.mark.parametrize('extra', ['forbid', 'ignore', 'allow'])
+def test_pop_by_field_name_alias_and_name_init(extra, alias_first):
+    # Same as above, but through `__init__`, which `py_and_json` doesn't cover.
+    class Model(BaseModel):
+        model_config = ConfigDict(extra=extra, validate_by_name=True)
+        last_updated_by: str | None = Field(None, alias='lastUpdatedBy')
+
+    data = {'lastUpdatedBy': 'foo', 'last_updated_by': 'bar'}
+    if not alias_first:
+        data = dict(reversed(data.items()))
+
+    if extra == 'forbid':
+        error = {
+            'type': 'extra_forbidden',
+            'loc': ('last_updated_by',),
+            'msg': 'Extra inputs are not permitted',
+            'input': 'bar',
+        }
+        with pytest.raises(ValidationError, check=lambda e: e.errors(include_url=False) == [error]):
+            Model(**data)
+    else:
+        assert Model(**data).last_updated_by == 'foo'
+
+
+def test_pop_by_field_name_allow_extra_in_dump():
+    class Model(BaseModel):
+        model_config = ConfigDict(extra='allow', validate_by_name=True)
+        last_updated_by: str | None = Field(None, alias='lastUpdatedBy')
+
+    m = Model(lastUpdatedBy='foo', last_updated_by='bar')
+
+    assert m.last_updated_by == 'foo'
+    assert m.model_extra == {'last_updated_by': 'bar'}
+    # The extra has the same name as the field, and overrides it when dumping:
+    assert m.model_dump() == {'last_updated_by': 'bar'}
+
+
 def test_alias_override_behavior():
     class Parent(BaseModel):
         # Use `gt` to demonstrate that using `Field` to override an alias does not preserve other attributes
